@@ -744,21 +744,26 @@ UT_TEST(BipolarRandomLfoStaysWithinFiveVolts) {
 }
 
 UT_TEST(DoubleScrollStaysInRangeAndMoves) {
-  // Unlike the other bipolar segments, the bipolar double scroll is not
-  // centred on 0 V: it is scaled to -0.5..0.75 (-4 V..+6 V).
-  bool polarities[] = { false, true };
-  for (bool bipolar : polarities) {
+  // Unipolar 0..8 V; bipolar, like the other bipolar segments, -5..+5 V:
+  // the same signal (same seed), centred on 0 V and scaled to +/-5/8.
+  Outputs o[2];
+  for (int bipolar = 0; bipolar < 2; ++bipolar) {
     Random::Seed(3);
     Channel ch(MULTI_MODE_STAGES_ADVANCED);
     ch.ConfigureUnpatched(Config(segment::TYPE_TURING, false, bipolar));
     ch.set_parameters(0, 0.7f, 0.5f);
-    Outputs o = ch.Run(Seconds(30.0f));
-    UT_ASSERT_TRUE(AllFinite(o));
-    const float lo = bipolar ? -0.5f : 0.0f;
-    const float hi = bipolar ? 0.75f : 1.0f;
-    UT_ASSERT_TRUE(MinValue(o) >= lo - 1e-6f && MaxValue(o) <= hi + 1e-6f);
-    UT_ASSERT_TRUE(MaxValue(o) - MinValue(o) > 0.3f);
-    if (bipolar) UT_ASSERT_TRUE(MinValue(o) < -0.1f);
+    o[bipolar] = ch.Run(Seconds(30.0f));
+    UT_ASSERT_TRUE(AllFinite(o[bipolar]));
+    UT_ASSERT_TRUE(MaxValue(o[bipolar]) - MinValue(o[bipolar]) > 0.3f);
+  }
+  const Outputs& uni = o[0];
+  const Outputs& bi = o[1];
+  UT_ASSERT_TRUE(MinValue(uni) >= 0.0f && MaxValue(uni) <= 1.0f);
+  UT_ASSERT_TRUE(MinValue(bi) >= -kBipolarMax - 1e-6f);
+  UT_ASSERT_TRUE(MaxValue(bi) <= kBipolarMax + 1e-6f);
+  for (size_t i = 0; i < uni.size(); ++i) {
+    UT_ASSERT_FLOAT_EQ(bi[i].value, 2.0f * kBipolarMax * (uni[i].value - 0.5f),
+                       1e-5f);
   }
   return 0;
 }
