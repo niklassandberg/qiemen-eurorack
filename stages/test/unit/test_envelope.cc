@@ -388,5 +388,5 @@ int main() {
   UT_RUN_TEST(TestLoopingUsesAllStages);
   UT_RUN_TEST(TestLoopingGateRestart);
 
-  return 0;
+  return UT_RESULT();
 }

@@ -16,12 +16,15 @@
 #ifndef STAGES_TEST_FIXTURES_H_
 #define STAGES_TEST_FIXTURES_H_
 
+#include <cstdint>  // wav_writer.h uses uint16_t/uint32_t without including it
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "stmlib/test/wav_writer.h"
 #include "stmlib/utils/gate_flags.h"
 
+#include "stages/io_buffer.h"
 #include "stages/segment_generator.h"
 #include "stages/modes.h"
 
@@ -108,6 +111,11 @@ class PulseGenerator {
 class SegmentGeneratorTest {
  public:
    SegmentGeneratorTest() {
+    // On the module the generators are globals, so they are zeroed before
+    // Init() runs, and Init() relies on that (e.g. smooth_audio_rate_tracking_
+    // is never set there). Start from the same state here.
+    memset(static_cast<void*>(&segment_generator_), 0,
+           sizeof(segment_generator_));
     note_quantizer.Init(13, 0.03f, false);
     segment_generator_.Init(MULTI_MODE_STAGES_ADVANCED, &note_quantizer);
   }
@@ -143,10 +151,13 @@ class SegmentGeneratorTest {
     stmlib::WavWriter wav_writer(gate + value + segment + phase, sr, duration);
     wav_writer.Open(file_name);
 
-    for (int i = 0; i < sr * duration; ++i) {
-      GateFlags f;
-      pulse_generator_.Render(&f, 1);
-      SegmentGenerator::Output out;
+    // Like stages.cc: parameters are updated once per block, then a whole
+    // block of kBlockSize samples is processed (some process functions look
+    // at more than one sample of the block, e.g. ProcessOscillator).
+    for (int i = 0; i < sr * duration; i += kBlockSize) {
+      GateFlags f[kBlockSize];
+      pulse_generator_.Render(f, kBlockSize);
+      SegmentGenerator::Output out[kBlockSize];
 
       for (size_t j = 0; j < segment_parameters_.size(); ++j) {
         const SegmentParameters& p = segment_parameters_[j];
@@ -156,14 +167,16 @@ class SegmentGeneratorTest {
             p.secondary >= 0.0f ? p.secondary : wav_writer.triangle(-p.secondary));
       }
 
-      segment_generator_.Process(&f, &out, 1);
-      int channel = 0;
-      float s[4];
-      if (gate) s[channel++] = f & GATE_FLAG_HIGH ? 0.8f : 0.0f;
-      if (value) s[channel++] = out.value;
-      if (segment) s[channel++] = out.segment * 0.1f;
-      if (phase) s[channel++] = out.phase;
-      wav_writer.Write(s, channel, 32767.0f);
+      segment_generator_.Process(f, out, kBlockSize);
+      for (size_t k = 0; k < kBlockSize; ++k) {
+        int channel = 0;
+        float s[4];
+        if (gate) s[channel++] = f[k] & GATE_FLAG_HIGH ? 0.8f : 0.0f;
+        if (value) s[channel++] = out[k].value;
+        if (segment) s[channel++] = out[k].segment * 0.1f;
+        if (phase) s[channel++] = out[k].phase;
+        wav_writer.Write(s, channel, 32767.0f);
+      }
     }
   }
 
