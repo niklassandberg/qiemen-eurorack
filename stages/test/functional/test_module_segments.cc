@@ -1113,35 +1113,87 @@ std::vector<int> ShiftRegisterBits(float slider, float pot) {
   return bits;
 }
 
+// Is each bit the same as (or, with `same` false, the opposite of) the bit
+// `n` places before it?
+bool Every(const std::vector<int>& bits, int n, bool same) {
+  for (size_t i = n; i < bits.size(); ++i) {
+    if ((bits[i] == bits[i - n]) != same) return false;
+  }
+  return true;
+}
+
+bool Constant(const std::vector<int>& bits) {
+  for (int b : bits) if (b != bits[0]) return false;
+  return true;
+}
+
 // README: at slider 0 the loop is locked (it repeats every `pot` steps), at
 // 1 the looping bit always flips (twice the length), in between it changes.
-UT_TEST(RandomSegmentInGroupIsShiftRegister) {
-  auto every = [](const std::vector<int>& bits, int n, bool same) {
-    for (size_t i = n; i < bits.size(); ++i) {
-      if ((bits[i] == bits[i - n]) != same) return false;
-    }
-    return true;
-  };
-  auto constant = [](const std::vector<int>& bits) {
-    for (int b : bits) if (b != bits[0]) return false;
-    return true;
-  };
-
-  std::vector<int> locked3 = ShiftRegisterBits(0.0f, 0.15f);  // 3 steps
+// `bits(slider, pot)` returns the top bit of the random segment's level on 16
+// successive visits.
+int CheckShiftRegister(std::function<std::vector<int>(float, float)> bits) {
+  std::vector<int> locked3 = bits(0.0f, 0.15f);  // 3 steps
   UT_ASSERT_EQ(locked3.size(), 16u);
-  UT_ASSERT_TRUE(every(locked3, 3, true));
-  UT_ASSERT_TRUE(!constant(locked3));
+  UT_ASSERT_TRUE(Every(locked3, 3, true));
+  UT_ASSERT_TRUE(!Constant(locked3));
 
-  std::vector<int> locked5 = ShiftRegisterBits(0.0f, 0.3f);  // 5 steps
-  UT_ASSERT_TRUE(every(locked5, 5, true));
-  UT_ASSERT_TRUE(!every(locked5, 3, true));
+  std::vector<int> locked5 = bits(0.0f, 0.3f);  // 5 steps
+  UT_ASSERT_TRUE(Every(locked5, 5, true));
+  UT_ASSERT_TRUE(!Every(locked5, 3, true));
 
-  std::vector<int> flipped = ShiftRegisterBits(1.0f, 0.15f);
-  UT_ASSERT_TRUE(every(flipped, 3, false));
+  std::vector<int> flipped = bits(1.0f, 0.15f);
+  UT_ASSERT_TRUE(Every(flipped, 3, false));
 
-  std::vector<int> random = ShiftRegisterBits(0.5f, 0.15f);
-  UT_ASSERT_TRUE(!every(random, 3, true) && !every(random, 3, false));
+  std::vector<int> random = bits(0.5f, 0.15f);
+  UT_ASSERT_TRUE(!Every(random, 3, true) && !Every(random, 3, false));
   return 0;
+}
+
+UT_TEST(RandomSegmentInGroupIsShiftRegister) {
+  return CheckShiftRegister(ShiftRegisterBits);
+}
+
+// Advanced mode, a sequencer: clocked red, then a random step and a yellow
+// step (0 V). The sequencer alternates between the two steps; the second
+// segment's output (8 V while its step plays) tells when the random step is
+// playing. Returns the top bit of its level on 16 visits.
+std::vector<int> SequencerShiftRegisterBits(float slider, float pot) {
+  Module m;
+  Start(&m, MULTI_MODE_STAGES_ADVANCED);
+  m.Slider(0, 0.0f);  // no reset
+  m.Pot(0, 0.0f);     // direction: up
+  m.Slider(1, slider);
+  m.Pot(1, pot);
+  m.Slider(2, 0.0f);
+  Settle(&m);
+  TapTimes(&m, 0, 2);
+  TapTimes(&m, 1, 3);
+  m.Tap(2);
+  m.Patch(3, Module::Low());  // ends the group
+  m.Patch(0, Module::Low());
+  m.Run(1.5f);
+  m.Patch(0, m.Clock(4.0f));
+  std::vector<int> bits;
+  for (int i = 0; i < 32; ++i) {
+    Recording r = m.Run(0.25f);
+    const Frame f = r.volts[r.size() * 3 / 4];
+    if (Near(f[1], 8.0f, 0.01f)) bits.push_back(f[0] >= 4.0f);
+  }
+  return bits;
+}
+
+// The same shift register as a step of a sequencer (README: a non-looping
+// random segment in a group "will act like a step segment with a Turing
+// Machine as input").
+//
+// FAILS on the current firmware: ProcessSequencer() passes the raw pot and
+// slider values to advance_tm(), which since commit 3370ea89 expects
+// tm_steps() / tm_prob() of them (as ProcessMultiSegment() passes). The step
+// count becomes 0, segment_generator.cc:163 shifts by steps - 1 (UBSan:
+// "shift exponent too large"), and the register only shifts in zeros: a
+// locked loop halves its level on every visit down to 0 V.
+UT_TEST(RandomStepInSequencerIsShiftRegister) {
+  return CheckShiftRegister(SequencerShiftRegisterBits);
 }
 
 // ---------------------------------------------------------------------------
@@ -1213,6 +1265,7 @@ int main() {
   UT_RUN_TEST(LoopingYellowAttenuverts);
   UT_RUN_TEST(LoopingRedGatesWithProbability);
   UT_RUN_TEST(RandomSegmentInGroupIsShiftRegister);
+  UT_RUN_TEST(RandomStepInSequencerIsShiftRegister);
   UT_RUN_TEST(HoldingButtonThreeSelectsIndependentEnvelopes);
   return UT_RESULT();
 }
