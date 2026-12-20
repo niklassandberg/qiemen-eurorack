@@ -1043,7 +1043,7 @@ void SegmentGenerator::ProcessDoubleScrollAttractor(
 
   const bool bipolar = segments_[0].bipolar;
 
-  const float offset = bipolar ? -0.5f : 0.0f;
+  const float offset = bipolar ? -10.0f / 16.0f : 0.0f;
   const float amp = bipolar ? 10.0f / 8.0f : 1.0f;
   float x = x_;
   float y = y_;
